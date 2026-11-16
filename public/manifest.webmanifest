@@ -1,0 +1,18 @@
+{
+  "name": "ElimuTrack Teacher",
+  "short_name": "ElimuTrack",
+  "description": "Your classes, marks, attendance and daily teaching tasks in one mobile workspace.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f2",
+  "theme_color": "#0d5c45",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

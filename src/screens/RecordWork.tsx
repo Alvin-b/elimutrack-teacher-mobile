@@ -1,0 +1,221 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { CalendarDays, NotebookPen, Pencil, Plus, Trash2 } from 'lucide-react';
+import { api, friendlyError } from '../lib/api';
+import { useApp } from '../lib/context';
+import type { RecordOfWorkRow } from '../lib/types';
+import { defaultTerm, subjectsForStream, subjectName } from '../lib/curriculum';
+import { shortDate, todayISO } from '../lib/format';
+import {
+  Badge, Button, Chips, Empty, ErrorNote, Field, Input, Page, Select,
+  Sheet, SkeletonList, Textarea,
+} from '../components/ui';
+
+type Draft = {
+  id?: string; stream: string; subjectId: string; day: string; topic: string;
+  strand: string; subStrand: string; workCovered: string; schemeId: string;
+  lessonPlanId: string; week: number; lesson: number; classSize: number;
+  absences: string; homework: string; remarks: string; term: string;
+};
+
+const blank = (stream: string, subjectId: string): Draft => ({
+  stream, subjectId, day: todayISO(), topic: '', strand: '', subStrand: '',
+  workCovered: '', schemeId: '', lessonPlanId: '', week: 0, lesson: 0,
+  classSize: 0, absences: '', homework: '', remarks: '', term: defaultTerm(),
+});
+
+export default function RecordWorkScreen() {
+  const ctx = useApp();
+  const [rows, setRows] = useState<RecordOfWorkRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  const stream = ctx.classFilter !== 'All Streams' ? ctx.classFilter : (ctx.streams[0] || '');
+  const subjects = useMemo(() => subjectsForStream(stream), [stream]);
+
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api.get<{ rows: RecordOfWorkRow[] }>('/api/recordwork');
+      setRows(res.rows || []);
+    } catch (err) {
+      setError(friendlyError(err, 'Could not load your record of work.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { void load(); }, []);
+
+  const visible = useMemo(
+    () => rows.filter((r) => (!stream || r.stream === stream)),
+    [rows, stream],
+  );
+
+  const openNew = () => {
+    setDraft({ ...blank(stream, subjects[0]?.id || ''), classSize: ctx.visibleLearners.length });
+    setFormError('');
+  };
+
+  const openEdit = (row: RecordOfWorkRow) => {
+    setDraft({
+      id: row.id, stream: row.stream, subjectId: row.subjectId, day: row.day,
+      topic: row.topic, strand: row.strand, subStrand: row.subStrand || '',
+      workCovered: row.workCovered, schemeId: row.schemeId, lessonPlanId: row.lessonPlanId,
+      week: row.week, lesson: row.lesson, classSize: row.classSize, absences: row.absences,
+      homework: row.homework, remarks: row.remarks, term: defaultTerm(),
+    });
+    setFormError('');
+  };
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!draft) return;
+    if (!draft.topic.trim() || !draft.workCovered.trim()) {
+      setFormError('Topic and work covered are required.');
+      return;
+    }
+    setSaving(true);
+    setFormError('');
+    const payload = {
+      ...draft,
+      classSize: Number(draft.classSize) || 0,
+      week: Number(draft.week) || 0,
+      lesson: Number(draft.lesson) || 0,
+    };
+    try {
+      if (draft.id) await api.put('/api/recordwork', payload);
+      else await api.post('/api/recordwork', payload);
+      setDraft(null);
+      await load();
+      ctx.toast(draft.id ? 'Record updated' : 'Lesson recorded');
+    } catch (err) {
+      setFormError(friendlyError(err, 'Could not save this record.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (row: RecordOfWorkRow) => {
+    if (!window.confirm('Delete this record of work entry?')) return;
+    try {
+      await api.del('/api/recordwork', { id: row.id });
+      await load();
+      ctx.toast('Record deleted');
+    } catch (err) {
+      setError(friendlyError(err, 'Could not delete this record.'));
+    }
+  };
+
+  return (
+    <Page
+      title="Record of work"
+      subtitle="What you actually taught, while it is fresh"
+      onBack={ctx.back}
+      action={<button className="icon-btn filled" onClick={openNew} aria-label="Record a lesson"><Plus size={20} /></button>}
+    >
+      <Chips
+        options={ctx.streams}
+        value={ctx.classFilter === 'All Streams' ? 'All Streams' : ctx.classFilter}
+        onChange={(v) => ctx.setClassFilter(v || 'All Streams')}
+        allLabel="All classes"
+      />
+
+      {error && <ErrorNote message={error} onRetry={() => void load()} />}
+
+      {loading ? (
+        <SkeletonList rows={5} />
+      ) : visible.length === 0 ? (
+        <Empty
+          title="No lessons recorded"
+          hint="After a lesson, log the topic and what you covered. It keeps your scheme and records in sync."
+          icon={<NotebookPen size={26} />}
+          action={<Button variant="soft" icon={<Plus size={16} />} onClick={openNew}>Record a lesson</Button>}
+        />
+      ) : (
+        <div className="record-list">
+          {visible.map((row) => (
+            <article key={row.id} className="record-card">
+              <div className="record-date">
+                <strong>{new Date(`${row.day.slice(0, 10)}T00:00:00`).getDate() || '—'}</strong>
+                <span>{new Date(`${row.day.slice(0, 10)}T00:00:00`).toLocaleDateString('en-GB', { month: 'short' })}</span>
+              </div>
+              <div className="record-main">
+                <div className="record-head">
+                  <strong>{row.topic}</strong>
+                  <span>{subjectName(row.subjectId)}</span>
+                </div>
+                <p>{row.workCovered}</p>
+                <div className="record-meta">
+                  <span>{row.stream}</span>
+                  {row.strand && <span>{row.strand}</span>}
+                  {row.classSize > 0 && <span>{row.classSize} learners</span>}
+                  {row.absences && <span>{row.absences} absent</span>}
+                </div>
+                <div className="record-tags">
+                  <Badge tone="neutral">{shortDate(row.day)}</Badge>
+                  {row.week > 0 && <Badge tone="blue">Week {row.week}</Badge>}
+                  {row.lesson > 0 && <Badge tone="violet">LSN {row.lesson}</Badge>}
+                </div>
+              </div>
+              <div className="record-actions">
+                <button onClick={() => openEdit(row)} aria-label="Edit record"><Pencil size={16} /></button>
+                <button onClick={() => void remove(row)} aria-label="Delete record"><Trash2 size={16} /></button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      <Sheet
+        open={!!draft}
+        title={draft?.id ? 'Edit record' : 'Record a lesson'}
+        subtitle="Log the work covered in this lesson"
+        onClose={() => setDraft(null)}
+        footer={<Button type="submit" full loading={saving} onClick={() => {
+          (document.getElementById('record-form') as HTMLFormElement | null)?.requestSubmit();
+        }}>{draft?.id ? 'Save changes' : 'Save record'}</Button>}
+      >
+        {draft && (
+          <form id="record-form" onSubmit={save} className="form-stack">
+            {formError && <ErrorNote message={formError} />}
+            <div className="field-row">
+              <Field label="Class">
+                <Select value={draft.stream} onChange={(e) => {
+                  const next = e.target.value;
+                  const list = subjectsForStream(next);
+                  setDraft({ ...draft, stream: next, subjectId: list.some((s) => s.id === draft.subjectId) ? draft.subjectId : list[0]?.id || '' });
+                }}>
+                  {ctx.streams.map((s) => <option key={s} value={s}>{s}</option>)}
+                </Select>
+              </Field>
+              <Field label="Learning area">
+                <Select value={draft.subjectId} onChange={(e) => setDraft({ ...draft, subjectId: e.target.value })}>
+                  {subjectsForStream(draft.stream).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </Select>
+              </Field>
+            </div>
+            <Field label="Date"><Input type="date" value={draft.day} max={todayISO()} onChange={(e) => setDraft({ ...draft, day: e.target.value })} required /></Field>
+            <Field label="Topic"><Input value={draft.topic} onChange={(e) => setDraft({ ...draft, topic: e.target.value })} required /></Field>
+            <div className="field-row">
+              <Field label="Strand"><Input value={draft.strand} onChange={(e) => setDraft({ ...draft, strand: e.target.value })} /></Field>
+              <Field label="Sub-strand"><Input value={draft.subStrand} onChange={(e) => setDraft({ ...draft, subStrand: e.target.value })} /></Field>
+            </div>
+            <Field label="Work covered"><Textarea rows={3} value={draft.workCovered} onChange={(e) => setDraft({ ...draft, workCovered: e.target.value })} required /></Field>
+            <div className="field-row three">
+              <Field label="Week"><Input type="number" min={0} value={draft.week} onChange={(e) => setDraft({ ...draft, week: Number(e.target.value) })} /></Field>
+              <Field label="Lesson"><Input type="number" min={0} value={draft.lesson} onChange={(e) => setDraft({ ...draft, lesson: Number(e.target.value) })} /></Field>
+              <Field label="Class size"><Input type="number" min={0} value={draft.classSize} onChange={(e) => setDraft({ ...draft, classSize: Number(e.target.value) })} /></Field>
+            </div>
+            <Field label="Absences"><Input value={draft.absences} onChange={(e) => setDraft({ ...draft, absences: e.target.value })} placeholder="e.g. 2 learners absent" /></Field>
+            <Field label="Homework"><Textarea rows={2} value={draft.homework} onChange={(e) => setDraft({ ...draft, homework: e.target.value })} /></Field>
+            <Field label="Remarks"><Textarea rows={2} value={draft.remarks} onChange={(e) => setDraft({ ...draft, remarks: e.target.value })} /></Field>
+          </form>
+        )}
+      </Sheet>
+    </Page>
+  );
+}
