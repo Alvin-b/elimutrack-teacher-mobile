@@ -4,8 +4,8 @@
   "description": "Your classes, marks, attendance and daily teaching tasks in one mobile workspace.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f4f6f2",
-  "theme_color": "#0d5c45",
+  "background_color": "#f2f6f2",
+  "theme_color": "#0a5c43",
   "orientation": "portrait",
   "icons": [
     {
