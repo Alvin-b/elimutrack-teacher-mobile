@@ -916,6 +916,37 @@ button.list-row:active { background: var(--surface-2); }
 .design-row strong { display: block; font-size: 11px; line-height: 1.35; }
 .design-row small { display: block; font-size: 8.5px; color: var(--muted); margin-top: 1px; }
 
+/* Scheme builder (grade → learning area → term → strands → scheme) */
+.builder-panel { background: var(--surface); border: 1px solid var(--line); border-radius: 17px; padding: 13px; }
+.builder-panel .chips { margin-bottom: 11px; }
+.builder-panel .filter-panel { border: 0; background: none; padding: 0; }
+.builder-step-head { display: flex; align-items: center; gap: 8px; margin-bottom: 11px; }
+.builder-step-num { width: 22px; height: 22px; border-radius: 8px; flex-shrink: 0; background: var(--brand); color: #fff; display: grid; place-items: center; font-size: 10px; font-weight: 750; }
+.builder-step-head h2 { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 750; letter-spacing: -0.01em; line-height: 1.3; }
+.builder-add { width: 28px; height: 28px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface-2); color: var(--brand); display: grid; place-items: center; flex-shrink: 0; }
+.builder-hint { font-size: 9px; color: var(--muted-2); line-height: 1.5; margin-top: 9px; }
+.builder-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 9px; }
+.builder-meta > span { font-size: 9.5px; color: var(--muted); }
+.builder-meta-actions { display: flex; gap: 6px; }
+.builder-meta-actions button { border: 1px solid var(--line); background: var(--surface-2); color: var(--brand); border-radius: 8px; padding: 5px 9px; font-size: 9px; font-weight: 700; }
+.builder-note { background: #fdf6e7; border: 1px solid #f0e2c4; color: #7d5f19; border-radius: 11px; padding: 9px; font-size: 9.5px; line-height: 1.5; margin-bottom: 9px; }
+.strand-groups { display: flex; flex-direction: column; gap: 9px; }
+.strand-group { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.strand-group-head { display: flex; align-items: center; gap: 8px; padding: 10px 11px; background: var(--surface-2); }
+.strand-group-head input, .sub-strand input { width: 17px; height: 17px; flex-shrink: 0; accent-color: var(--brand); margin: 0; }
+.strand-group-head .name { flex: 1; min-width: 0; font-size: 11px; font-weight: 750; line-height: 1.3; }
+.strand-items { display: flex; flex-direction: column; }
+.sub-strand { display: flex; gap: 9px; align-items: flex-start; padding: 9px 11px; border-top: 1px solid var(--line); }
+.sub-strand.checked { background: #f7fcf8; }
+.sub-strand .text { min-width: 0; }
+.sub-strand strong { display: block; font-size: 11px; line-height: 1.35; }
+.sub-strand small { display: block; font-size: 9px; color: var(--muted); margin-top: 1px; }
+.sub-strand em { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-style: normal; font-size: 9.5px; line-height: 1.45; color: var(--muted-2); margin-top: 3px; }
+.builder-summary { margin-top: 11px; border-radius: 14px; border: 1px solid #d6e8db; background: var(--mint); padding: 11px; }
+.builder-summary p { font-size: 9.5px; line-height: 1.55; color: var(--brand-2); margin-bottom: 10px; }
+.builder-summary strong { font-weight: 750; }
+.builder-foot { font-size: 8.5px; color: var(--muted-2); margin-top: 11px; }
+
 /* ------------------------------- Lesson plans ---------------------------- */
 
 .plan-list { display: flex; flex-direction: column; gap: 9px; }

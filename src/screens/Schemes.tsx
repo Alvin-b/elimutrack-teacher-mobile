@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
-  CalendarRange, Check, ChevronDown, FileText, Pencil, Plus, Sparkles, Trash2,
+  CalendarRange, FileText, Pencil, Plus, Sparkles, Trash2,
 } from 'lucide-react';
 import { api, friendlyError } from '../lib/api';
 import { useApp } from '../lib/context';
@@ -25,33 +25,67 @@ const blank = (stream: string, subjectId: string, term: string): Draft => ({
   outcomes: '', experiences: '', inquiry: '', resources: '', assessment: '', remarks: '',
 });
 
-const bullets = (items: string[], lead: string) => {
-  const lines = items.map((x) => x.trim()).filter(Boolean);
+const OUTCOME_STEM = 'By the end of the lesson the learner should be able to:';
+const EXPERIENCE_STEM = 'The learner is guided to:';
+
+const bullets = (items: string[] | undefined, lead: string, stem: RegExp) => {
+  const lines = (items || []).map((x) => x.trim()).filter(Boolean);
   if (!lines.length) return '';
-  return `${lead}\n${lines.map((l) => `• ${l}`).join('\n')}`;
+  const hasStem = lines.some((l) => stem.test(l));
+  return `${hasStem ? '' : `${lead}\n`}${lines.map((l) => `• ${l}`).join('\n')}`;
 };
+
+const canonicalStrand = (value: string) => {
+  const label = String(value || '').trim().replace(/\s+/g, ' ');
+  return label.toLowerCase() === 'measurements' ? 'Measurement' : label;
+};
+
+const designKey = (d: { strand: string; subStrand: string }) =>
+  `${canonicalStrand(d.strand).toLowerCase()}::${String(d.subStrand || '').trim().toLowerCase()}`;
+
+/* Never offer a sub-strand that would create empty outcome or learning
+ * experience cells; the same rule the main site applies. */
+const hasSchemeContent = (d: KicdDesign) =>
+  (d.outcomes || []).some((x) => String(x).trim().length > 0) ||
+  (d.experiences || []).some((x) => String(x).trim().length > 0);
+
+const detailScore = (d: KicdDesign) =>
+  (d.outcomes || []).length * 3 + (d.experiences || []).length * 2 + (d.inquiry || []).length;
+
+const lessonCount = (d: KicdDesign) => Math.max(1, Math.min(20, Number(d.suggestedLessons) || 1));
+
+const rowHasDetail = (row: SchemeRow) =>
+  [row.outcomes, row.experiences, row.inquiry].some((value) => String(value || '').trim().length > 0);
 
 export default function SchemesScreen() {
   const ctx = useApp();
   const [rows, setRows] = useState<SchemeRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [stream, setStream] = useState(ctx.classFilter !== 'All Streams' ? ctx.classFilter : ctx.streams[0] || '');
+
+  /* Step 1 – scope */
+  const [stream, setStream] = useState(
+    ctx.classFilter !== 'All Streams' ? ctx.classFilter : ctx.streams[0] || '',
+  );
   const [subjectId, setSubjectId] = useState(subjectsForStream(stream)[0]?.id || '');
   const [term, setTerm] = useState(defaultTerm());
+  const [lessonsPerWeek, setLessonsPerWeek] = useState(3);
+  const [startWeek, setStartWeek] = useState(1);
 
+  /* Step 2 – strands */
+  const [designs, setDesigns] = useState<KicdDesign[]>([]);
+  const [designsLoading, setDesignsLoading] = useState(true);
+  const [designsError, setDesignsError] = useState('');
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [generating, setGenerating] = useState(false);
+
+  /* Step 3 – manual rows */
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
 
-  const [genOpen, setGenOpen] = useState(false);
-  const [designs, setDesigns] = useState<KicdDesign[]>([]);
-  const [designsLoading, setDesignsLoading] = useState(false);
-  const [selectedDesigns, setSelectedDesigns] = useState<Set<string>>(new Set());
-  const [generating, setGenerating] = useState(false);
-  const [genError, setGenError] = useState('');
-
   const subjects = useMemo(() => subjectsForStream(stream), [stream]);
+  const grade = gradeLevelForStream(stream);
 
   const load = async () => {
     setLoading(true);
@@ -72,20 +106,192 @@ export default function SchemesScreen() {
     if (!subjects.some((s) => s.id === subjectId)) setSubjectId(subjects[0]?.id || '');
   }, [subjects, subjectId]);
 
+  /* Strand list for the exact grade + learning area, straight from the
+   * curriculum designs the school has imported. */
+  useEffect(() => {
+    let cancelled = false;
+    if (!grade || !subjectId) {
+      setDesigns([]);
+      setDesignsLoading(false);
+      return;
+    }
+    setDesignsLoading(true);
+    setDesignsError('');
+    api
+      .get<{ designs: KicdDesign[] }>(
+        `/api/kicd?grade=${encodeURIComponent(grade)}&subject=${encodeURIComponent(subjectId)}`,
+      )
+      .then((res) => {
+        if (cancelled) return;
+        /* One record per strand/sub-strand: an empty skeleton must never hide
+         * the complete record for the same sub-strand. */
+        const map = new Map<string, KicdDesign>();
+        for (const raw of res.designs || []) {
+          if (!raw?.strand || !raw.subStrand || raw.status === 'disabled') continue;
+          const d = { ...raw, strand: canonicalStrand(raw.strand) };
+          const key = designKey(d);
+          const existing = map.get(key);
+          if (!existing || detailScore(d) > detailScore(existing)) map.set(key, d);
+        }
+        setDesigns([...map.values()]);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setDesigns([]);
+        setDesignsError(friendlyError(err, 'Could not load the strands for this learning area.'));
+      })
+      .finally(() => { if (!cancelled) setDesignsLoading(false); });
+    return () => { cancelled = true; };
+  }, [grade, subjectId]);
+
+  useEffect(() => { setSelectedKeys(new Set()); }, [stream, subjectId, term]);
+
+  const terms = useMemo(() => {
+    const year = new Date().getFullYear();
+    const standard = [1, 2, 3].flatMap((n) => [`Term ${n} ${year}`, `Term ${n} ${year + 1}`]);
+    return [...new Set([defaultTerm(), ...standard, ...rows.map((r) => r.term)])]
+      .filter(Boolean)
+      .sort();
+  }, [rows]);
+
+  const usable = useMemo(() => designs.filter(hasSchemeContent), [designs]);
+  const skeletons = useMemo(() => designs.filter((d) => !hasSchemeContent(d)), [designs]);
+
+  const strandGroups = useMemo(() => {
+    const map = new Map<string, KicdDesign[]>();
+    for (const d of usable) {
+      if (!map.has(d.strand)) map.set(d.strand, []);
+      map.get(d.strand)!.push(d);
+    }
+    return [...map.entries()]
+      .map(([strand, items]) => ({
+        strand,
+        items: [...items].sort((a, b) => a.subStrand.localeCompare(b.subStrand)),
+      }))
+      .sort((a, b) => a.strand.localeCompare(b.strand));
+  }, [usable]);
+
+  const selectedDesigns = useMemo(
+    () => usable.filter((d) => selectedKeys.has(designKey(d))),
+    [usable, selectedKeys],
+  );
+
+  const totalLessons = useMemo(
+    () => selectedDesigns.reduce((n, d) => n + lessonCount(d), 0),
+    [selectedDesigns],
+  );
+
   const visible = useMemo(
     () => rows
       .filter((r) => r.stream === stream && r.subjectId === subjectId && r.term === term)
-      .sort((a, b) => a.week - b.week || a.lesson - b.lesson),
+      .sort((a, b) => a.week - b.week || (a.lesson || 1) - (b.lesson || 1)),
     [rows, stream, subjectId, term],
   );
 
+  const existingFilledKeys = useMemo(
+    () => new Set(visible.filter(rowHasDetail).map((r) => designKey(r))),
+    [visible],
+  );
+  const existingBlankKeys = useMemo(
+    () => new Set(visible.filter((r) => !rowHasDetail(r)).map((r) => designKey(r))),
+    [visible],
+  );
+
+  const toggleKeys = (keys: string[], select: boolean) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      for (const key of keys) {
+        if (select) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  };
+
+  const toggleDesign = (d: KicdDesign) => {
+    const key = designKey(d);
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const generate = async () => {
+    if (!selectedDesigns.length) {
+      ctx.toast('Select at least one strand first', 'err');
+      return;
+    }
+    const fresh = selectedDesigns.filter((d) => !existingFilledKeys.has(designKey(d)));
+    if (!fresh.length) {
+      ctx.toast('Those sub-strands are already in this scheme', 'err');
+      return;
+    }
+
+    const payload: Array<Record<string, string | number>> = [];
+    let week = Math.max(1, startWeek);
+    let lesson = 1;
+    let overflow = false;
+    for (const d of fresh) {
+      const count = lessonCount(d);
+      for (let i = 0; i < count; i++) {
+        if (week > 40) { overflow = true; break; }
+        payload.push({
+          week,
+          lesson,
+          strand: d.strand,
+          subStrand: d.subStrand,
+          outcomes: bullets(d.outcomes, OUTCOME_STEM, /^by the end/i),
+          experiences: bullets(d.experiences, EXPERIENCE_STEM, /^the learner is guided/i),
+          inquiry: (d.inquiry || []).filter(Boolean).join('\n'),
+          resources: (d.resources || []).filter(Boolean).join(', '),
+          assessment: (d.assessment || []).filter(Boolean).join(', '),
+          remarks: '',
+        });
+        lesson += 1;
+        if (lesson > lessonsPerWeek) { lesson = 1; week += 1; }
+      }
+      if (overflow) break;
+    }
+
+    if (!payload.length) {
+      ctx.toast('No free weeks left from that start week', 'err');
+      return;
+    }
+
+    setGenerating(true);
+    setError('');
+    try {
+      const res = await api.post<{ created: number; skipped: number; repaired?: number }>(
+        '/api/schemes/bulk',
+        { stream, subjectId, term, rows: payload },
+      );
+      const bits: string[] = [];
+      if (res.created) bits.push(`${res.created} added`);
+      if (res.repaired) bits.push(`${res.repaired} blank row${res.repaired === 1 ? '' : 's'} filled`);
+      if (res.skipped) bits.push(`${res.skipped} slot${res.skipped === 1 ? '' : 's'} skipped`);
+      if (!bits.length) bits.push('nothing new to add');
+      if (overflow) bits.push('some content did not fit before week 40');
+      ctx.toast(`Scheme built · ${bits.join(' · ')}`);
+      setSelectedKeys(new Set());
+      await load();
+    } catch (err) {
+      setError(friendlyError(err, 'Could not build the scheme.'));
+    } finally {
+      setGenerating(false);
+    }
+  };
+
   const openNew = () => {
-    const nextSlot = (() => {
-      const used = new Set(visible.map((r) => `${r.week}:${r.lesson || 1}`));
-      for (let w = 1; w <= 40; w++) if (!used.has(`${w}:1`)) return w;
-      return 1;
-    })();
-    setDraft({ ...blank(stream, subjectId, term), week: nextSlot });
+    const used = new Set(visible.map((r) => `${r.week}:${r.lesson || 1}`));
+    let week = 1;
+    for (let w = 1; w <= 40; w++) {
+      let free = false;
+      for (let l = 1; l <= lessonsPerWeek; l++) if (!used.has(`${w}:${l}`)) { free = true; break; }
+      if (free) { week = w; break; }
+    }
+    setDraft({ ...blank(stream, subjectId, term), week });
     setFormError('');
   };
 
@@ -123,72 +329,13 @@ export default function SchemesScreen() {
   };
 
   const remove = async (row: SchemeRow) => {
-    if (!window.confirm(`Delete week ${row.week}, lesson ${row.lesson}?`)) return;
+    if (!window.confirm(`Delete week ${row.week}, lesson ${row.lesson || 1}?`)) return;
     try {
       await api.del('/api/schemes', { id: row.id });
       await load();
       ctx.toast('Scheme row deleted');
     } catch (err) {
       setError(friendlyError(err, 'Could not delete that row.'));
-    }
-  };
-
-  const openGenerate = async () => {
-    setGenOpen(true);
-    setSelectedDesigns(new Set());
-    setGenError('');
-    setDesignsLoading(true);
-    try {
-      const res = await api.get<{ designs: KicdDesign[] }>(
-        `/api/kicd?grade=${encodeURIComponent(gradeLevelForStream(stream))}&subject=${encodeURIComponent(subjectId)}`,
-      );
-      setDesigns((res.designs || []).filter((d) => d.status !== 'disabled' && d.strand && d.subStrand));
-    } catch (err) {
-      setGenError(friendlyError(err, 'Could not load KICD designs for this learning area.'));
-    } finally {
-      setDesignsLoading(false);
-    }
-  };
-
-  const toggleDesign = (id: string) => {
-    setSelectedDesigns((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  };
-
-  const generate = async () => {
-    const chosen = designs.filter((d) => selectedDesigns.has(d.id));
-    if (!chosen.length) { setGenError('Select at least one sub-strand.'); return; }
-    setGenerating(true);
-    setGenError('');
-    const payloadRows = chosen.map((d, i) => ({
-      week: Math.floor(i / 3) + 1,
-      lesson: (i % 3) + 1,
-      strand: d.strand,
-      subStrand: d.subStrand,
-      outcomes: bullets(d.outcomes, 'By the end of the lesson the learner should be able to:'),
-      experiences: bullets(d.experiences, 'The learner is guided to:'),
-      inquiry: (d.inquiry || []).join('\n'),
-      resources: (d.resources || []).join(', '),
-      assessment: (d.assessment || []).join(', '),
-      remarks: '',
-    }));
-    try {
-      const res = await api.post<{ created: number; skipped: number; repaired?: number }>('/api/schemes/bulk', {
-        stream, subjectId, term, rows: payloadRows,
-      });
-      const bits = [`${res.created} added`];
-      if (res.repaired) bits.push(`${res.repaired} filled`);
-      if (res.skipped) bits.push(`${res.skipped} skipped`);
-      ctx.toast(`Scheme updated · ${bits.join(' · ')}`);
-      setGenOpen(false);
-      await load();
-    } catch (err) {
-      setGenError(friendlyError(err, 'Could not generate the scheme.'));
-    } finally {
-      setGenerating(false);
     }
   };
 
@@ -201,84 +348,242 @@ export default function SchemesScreen() {
     return [...map.entries()].sort((a, b) => a[0] - b[0]);
   }, [visible]);
 
+  const schemeTitle = `${grade} ${subjectName(subjectId)} schemes of work`;
+  const allSelected = usable.length > 0 && selectedDesigns.length === usable.length;
+
   return (
     <Page
       title="Schemes of work"
-      subtitle={`${subjectName(subjectId)} · ${term}`}
+      subtitle={`${grade} · ${subjectName(subjectId)} · ${term}`}
       onBack={ctx.back}
-      action={<button className="icon-btn filled" onClick={openNew} aria-label="Add scheme row"><Plus size={20} /></button>}
     >
-      <Chips
-        options={ctx.streams}
-        value={stream}
-        onChange={(v) => setStream(v || ctx.streams[0] || '')}
-      />
-
-      <div className="filter-panel">
-        <Field label="Learning area">
-          <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
-            {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </Select>
-        </Field>
-        <Field label="Term">
-          <Input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Term 1 2026" />
-        </Field>
-      </div>
-
-      <div className="scheme-actions">
-        <Button variant="soft" small icon={<Sparkles size={16} />} onClick={() => void openGenerate()}>Build from KICD</Button>
-        <Button variant="ghost" small icon={<Plus size={16} />} onClick={openNew}>Add row</Button>
-      </div>
-
       {error && <ErrorNote message={error} onRetry={() => void load()} />}
 
-      {loading ? (
-        <SkeletonList rows={5} />
-      ) : visible.length === 0 ? (
-        <Empty
-          title="This scheme is empty"
-          hint="Build it from KICD designs in one tap, or add your first row manually."
-          icon={<CalendarRange size={26} />}
-          action={<Button variant="soft" icon={<Sparkles size={16} />} onClick={() => void openGenerate()}>Build from KICD</Button>}
-        />
-      ) : (
-        <div className="scheme-list">
-          {grouped.map(([week, list]) => (
-            <section key={week} className="scheme-week">
-              <div className="scheme-week-head">
-                <span>Week {week}</span>
-                <small>{list.length} {list.length === 1 ? 'lesson' : 'lessons'}</small>
-              </div>
-              {list.map((row) => (
-                <article key={row.id} className="scheme-card">
-                  <div className="scheme-card-head">
-                    <span className="scheme-lsn">LSN {row.lesson || 1}</span>
-                    <div>
-                      <strong>{row.subStrand || 'Untitled sub-strand'}</strong>
-                      <small>{row.strand}</small>
-                    </div>
-                    <div className="scheme-card-actions">
-                      <button onClick={() => openEdit(row)} aria-label="Edit"><Pencil size={16} /></button>
-                      <button onClick={() => void remove(row)} aria-label="Delete"><Trash2 size={16} /></button>
-                    </div>
-                  </div>
-                  {row.outcomes && <p className="scheme-outcomes">{row.outcomes.replace(/\n+/g, ' ').slice(0, 160)}</p>}
-                  <div className="scheme-tags">
-                    {row.lessonPlanId && <Badge tone="violet">Lesson planned</Badge>}
-                    {row.recordOfWorkId && <Badge tone="green">Taught</Badge>}
-                    {row.resources && <Badge tone="neutral">{row.resources.split(',').length} resources</Badge>}
-                  </div>
-                </article>
-              ))}
-            </section>
-          ))}
+      {/* 1. Scope ------------------------------------------------------- */}
+      <section className="builder-panel">
+        <div className="builder-step-head">
+          <span className="builder-step-num">1</span>
+          <h2>Choose grade, learning area and term</h2>
         </div>
-      )}
+        <Chips
+          options={ctx.streams}
+          value={stream}
+          onChange={(v) => setStream(v || ctx.streams[0] || '')}
+        />
+        <div className="filter-panel">
+          <Field label="Learning area">
+            <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+              {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </Select>
+          </Field>
+          <Field label="Term">
+            <Select value={term} onChange={(e) => setTerm(e.target.value)}>
+              {terms.map((t) => <option key={t} value={t}>{t}</option>)}
+            </Select>
+          </Field>
+          <Field label="Lessons per week">
+            <Select
+              value={lessonsPerWeek}
+              onChange={(e) => setLessonsPerWeek(Number(e.target.value))}
+            >
+              {[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}
+            </Select>
+          </Field>
+          <Field label="Start week">
+            <Input
+              type="number"
+              min={1}
+              max={40}
+              value={startWeek}
+              onChange={(e) => setStartWeek(Math.max(1, Math.min(40, Number(e.target.value) || 1)))}
+            />
+          </Field>
+        </div>
+        <p className="builder-hint">
+          These choices define the scheme. Lessons per week decides how the sub-strands you pick are spread across WK/LSN.
+        </p>
+      </section>
+
+      {/* 2. Strands ----------------------------------------------------- */}
+      <section className="builder-panel">
+        <div className="builder-step-head">
+          <span className="builder-step-num">2</span>
+          <h2>Select the strands you will cover</h2>
+        </div>
+
+        {designsError ? (
+          <ErrorNote message={designsError} />
+        ) : designsLoading ? (
+          <SkeletonList rows={4} />
+        ) : strandGroups.length === 0 ? (
+          <Empty
+            title="No curriculum strands found"
+            hint={`There is no strand data for ${grade} ${subjectName(subjectId)}. You can still add a row manually.`}
+            icon={<FileText size={24} />}
+          />
+        ) : (
+          <>
+            <div className="builder-meta">
+              <span>{strandGroups.length} strand{strandGroups.length === 1 ? '' : 's'} · {usable.length} sub-strand{usable.length === 1 ? '' : 's'}</span>
+              <div className="builder-meta-actions">
+                <button type="button" onClick={() => toggleKeys(usable.map(designKey), !allSelected)}>
+                  {allSelected ? 'Clear' : 'Select all'}
+                </button>
+              </div>
+            </div>
+
+            {skeletons.length > 0 && (
+              <p className="builder-note">
+                {skeletons.length} curriculum entr{skeletons.length === 1 ? 'y has' : 'ies have'} incomplete outcomes or
+                learning experiences, so {skeletons.length === 1 ? 'it is' : 'they are'} hidden here to avoid blank columns:{' '}
+                {skeletons.slice(0, 3).map((d) => d.subStrand).join(', ')}
+                {skeletons.length > 3 ? ` and ${skeletons.length - 3} more` : ''}.
+              </p>
+            )}
+
+            <div className="strand-groups">
+              {strandGroups.map((group) => {
+                const keys = group.items.map(designKey);
+                const chosen = keys.filter((k) => selectedKeys.has(k)).length;
+                const every = chosen === keys.length;
+                return (
+                  <div key={group.strand} className="strand-group">
+                    <label className="strand-group-head">
+                      <input
+                        type="checkbox"
+                        checked={every}
+                        ref={(el) => { if (el) el.indeterminate = chosen > 0 && !every; }}
+                        onChange={() => toggleKeys(keys, !every)}
+                        aria-label={`Select all of ${group.strand}`}
+                      />
+                      <span className="name">{group.strand}</span>
+                      <Badge tone={chosen ? 'green' : 'neutral'}>
+                        {chosen ? `${chosen}/${keys.length}` : `${keys.length}`}
+                      </Badge>
+                    </label>
+                    <div className="strand-items">
+                      {group.items.map((d) => {
+                        const key = designKey(d);
+                        const checked = selectedKeys.has(key);
+                        const state = existingFilledKeys.has(key)
+                          ? 'already in this scheme'
+                          : existingBlankKeys.has(key)
+                            ? 'will fill an existing blank row'
+                            : '';
+                        return (
+                          <label key={key} className={`sub-strand ${checked ? 'checked' : ''}`}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleDesign(d)}
+                            />
+                            <span className="text">
+                              <strong>{d.subStrand}</strong>
+                              <small>
+                                {lessonCount(d)} lesson{lessonCount(d) === 1 ? '' : 's'} suggested
+                                {state ? ` · ${state}` : ''}
+                              </small>
+                              {d.outcomes?.length > 0 && <em>{d.outcomes.slice(0, 2).join('; ')}</em>}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="builder-summary">
+              <p>
+                <strong>{selectedDesigns.length}</strong> sub-strand{selectedDesigns.length === 1 ? '' : 's'} selected
+                {' · '}
+                <strong>{totalLessons}</strong> lesson{totalLessons === 1 ? '' : 's'}
+                {selectedDesigns.some((d) => existingFilledKeys.has(designKey(d))) && (
+                  <> · {selectedDesigns.filter((d) => existingFilledKeys.has(designKey(d))).length} already in the scheme</>
+                )}
+                {selectedDesigns.some((d) => existingBlankKeys.has(designKey(d))) && (
+                  <> · {selectedDesigns.filter((d) => existingBlankKeys.has(designKey(d))).length} will fill blank rows</>
+                )}
+              </p>
+              <Button
+                full
+                icon={<Sparkles size={16} />}
+                loading={generating}
+                disabled={!selectedDesigns.length}
+                onClick={() => void generate()}
+              >
+                {generating ? 'Building scheme…' : 'Build schemes of work'}
+              </Button>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* 3. The scheme -------------------------------------------------- */}
+      <section className="builder-panel">
+        <div className="builder-step-head">
+          <span className="builder-step-num">3</span>
+          <h2>{schemeTitle}</h2>
+          <button className="builder-add" onClick={openNew} aria-label="Add scheme row">
+            <Plus size={16} />
+          </button>
+        </div>
+
+        {loading ? (
+          <SkeletonList rows={4} />
+        ) : visible.length === 0 ? (
+          <Empty
+            title="Nothing in this scheme yet"
+            hint="Pick the strands above and build the scheme, or add one row by hand."
+            icon={<CalendarRange size={26} />}
+          />
+        ) : (
+          <>
+            <div className="scheme-list">
+              {grouped.map(([week, list]) => (
+                <section key={week} className="scheme-week">
+                  <div className="scheme-week-head">
+                    <span>Week {week}</span>
+                    <small>{list.length} {list.length === 1 ? 'lesson' : 'lessons'}</small>
+                  </div>
+                  {list.map((row) => (
+                    <article key={row.id} className="scheme-card">
+                      <div className="scheme-card-head">
+                        <span className="scheme-lsn">LSN {row.lesson || 1}</span>
+                        <div>
+                          <strong>{row.subStrand || 'Untitled sub-strand'}</strong>
+                          <small>{row.strand}</small>
+                        </div>
+                        <div className="scheme-card-actions">
+                          <button onClick={() => openEdit(row)} aria-label="Edit"><Pencil size={16} /></button>
+                          <button onClick={() => void remove(row)} aria-label="Delete"><Trash2 size={16} /></button>
+                        </div>
+                      </div>
+                      {row.outcomes && <p className="scheme-outcomes">{row.outcomes.replace(/\n+/g, ' ').slice(0, 160)}</p>}
+                      <div className="scheme-tags">
+                        {row.lessonPlanId && <Badge tone="violet">Lesson planned</Badge>}
+                        {row.recordOfWorkId && <Badge tone="green">Taught</Badge>}
+                        {row.resources && <Badge tone="neutral">{row.resources.split(',').length} resources</Badge>}
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              ))}
+            </div>
+            <p className="builder-foot">
+              {visible.length} row{visible.length === 1 ? '' : 's'}
+              {' · '}{visible.filter((r) => r.lessonPlanId).length} with lesson plans
+              {' · '}{visible.filter((r) => r.recordOfWorkId).length} taught
+            </p>
+          </>
+        )}
+      </section>
 
       <Sheet
         open={!!draft}
         title={draft?.id ? 'Edit scheme row' : 'New scheme row'}
-        subtitle={`${stream} · ${subjectName(subjectId)}`}
+        subtitle={`${stream} · ${subjectName(subjectId)} · ${term}`}
         onClose={() => setDraft(null)}
         footer={<Button type="submit" full loading={saving} onClick={() => {
           (document.getElementById('scheme-form') as HTMLFormElement | null)?.requestSubmit();
@@ -301,40 +606,6 @@ export default function SchemesScreen() {
             <Field label="Assessment"><Textarea rows={2} value={draft.assessment} onChange={(e) => setDraft({ ...draft, assessment: e.target.value })} /></Field>
             <Field label="Reflection"><Textarea rows={2} value={draft.remarks} onChange={(e) => setDraft({ ...draft, remarks: e.target.value })} /></Field>
           </form>
-        )}
-      </Sheet>
-
-      <Sheet
-        open={genOpen}
-        title="Build from KICD"
-        subtitle={`${gradeLevelForStream(stream)} · ${subjectName(subjectId)} · ${term}`}
-        onClose={() => setGenOpen(false)}
-        footer={<Button full loading={generating} disabled={!selectedDesigns.size || designsLoading} onClick={() => void generate()}>
-          {selectedDesigns.size ? `Create ${selectedDesigns.size} scheme rows` : 'Select sub-strands'}
-        </Button>}
-      >
-        <div className="gen-note">
-          <Sparkles size={17} />
-          <p>Choose the sub-strands you will cover. Outcomes, experiences and resources come from the official KICD design.</p>
-        </div>
-        {genError && <ErrorNote message={genError} />}
-        {designsLoading ? <SkeletonList rows={4} /> : designs.length === 0 ? (
-          <Empty title="No KICD designs found" hint="Your school may not have imported designs for this grade and learning area yet." icon={<FileText size={24} />} />
-        ) : (
-          <div className="design-picker">
-            {designs.map((d) => {
-              const checked = selectedDesigns.has(d.id);
-              return (
-                <button key={d.id} className={`design-row ${checked ? 'checked' : ''}`} onClick={() => toggleDesign(d.id)}>
-                  <span className="design-check">{checked ? <Check size={14} /> : <ChevronDown size={14} />}</span>
-                  <span>
-                    <strong>{d.subStrand}</strong>
-                    <small>{d.strand} · {d.outcomes.length} outcomes</small>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
         )}
       </Sheet>
     </Page>
