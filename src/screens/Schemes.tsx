@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
-  BookOpen, CalendarRange, FileText, NotebookPen, Pencil, Plus, Printer, Sparkles, Trash2,
+  BookOpen, CalendarRange, ChevronDown, FileText, NotebookPen, Pencil, Plus,
+  Printer, Sparkles, Trash2,
 } from 'lucide-react';
 import { api, friendlyError } from '../lib/api';
 import { useApp } from '../lib/context';
@@ -77,6 +78,7 @@ export default function SchemesScreen() {
   const [designsLoading, setDesignsLoading] = useState(true);
   const [designsError, setDesignsError] = useState('');
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [generating, setGenerating] = useState(false);
 
   /* Step 3 – manual rows */
@@ -204,6 +206,15 @@ export default function SchemesScreen() {
         if (select) next.add(key);
         else next.delete(key);
       }
+      return next;
+    });
+  };
+
+  const toggleExpanded = (strand: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(strand)) next.delete(strand);
+      else next.add(strand);
       return next;
     });
   };
@@ -491,8 +502,8 @@ export default function SchemesScreen() {
                 const chosen = keys.filter((k) => selectedKeys.has(k)).length;
                 const every = chosen === keys.length;
                 return (
-                  <div key={group.strand} className="strand-group">
-                    <label className="strand-group-head">
+                  <div key={group.strand} className={`strand-group ${expanded.has(group.strand) ? 'open' : ''}`}>
+                    <div className="strand-group-head">
                       <input
                         type="checkbox"
                         checked={every}
@@ -500,11 +511,24 @@ export default function SchemesScreen() {
                         onChange={() => toggleKeys(keys, !every)}
                         aria-label={`Select all of ${group.strand}`}
                       />
-                      <span className="name">{group.strand}</span>
-                      <Badge tone={chosen ? 'green' : 'neutral'}>
-                        {chosen ? `${chosen}/${keys.length}` : `${keys.length}`}
-                      </Badge>
-                    </label>
+                      <button
+                        type="button"
+                        className="strand-toggle"
+                        onClick={() => toggleExpanded(group.strand)}
+                        aria-expanded={expanded.has(group.strand)}
+                      >
+                        <span className="strand-text">
+                          <span className="name">{group.strand}</span>
+                          <span className="strand-meta">
+                            {chosen
+                              ? `${chosen} of ${keys.length} chosen`
+                              : `${keys.length} sub-strand${keys.length === 1 ? '' : 's'}`}
+                          </span>
+                        </span>
+                        <ChevronDown size={16} className="strand-chevron" />
+                      </button>
+                    </div>
+                    {expanded.has(group.strand) && (
                     <div className="strand-items">
                       {group.items.map((d) => {
                         const key = designKey(d);
@@ -533,12 +557,13 @@ export default function SchemesScreen() {
                         );
                       })}
                     </div>
+                    )}
                   </div>
                 );
               })}
             </div>
 
-            <div className="builder-summary">
+            <div className="builder-summary builder-sticky">
               <p>
                 <strong>{selectedDesigns.length}</strong> sub-strand{selectedDesigns.length === 1 ? '' : 's'} selected
                 {' · '}
@@ -602,18 +627,19 @@ export default function SchemesScreen() {
                           <strong>{row.subStrand || 'Untitled sub-strand'}</strong>
                           <small>{row.strand}</small>
                         </div>
+                      </div>
+                      {row.outcomes && <p className="scheme-outcomes">{row.outcomes.replace(/\n+/g, ' ').slice(0, 160)}</p>}
+                      <div className="scheme-card-foot">
+                        <div className="scheme-tags">
+                          {row.lessonPlanId && <Badge tone="violet">Lesson planned</Badge>}
+                          {row.recordOfWorkId && <Badge tone="green">Taught</Badge>}
+                        </div>
                         <div className="scheme-card-actions">
                           <button onClick={() => handOff(row, 'lessonplans')} aria-label="Prepare lesson plan"><BookOpen size={16} /></button>
                           <button onClick={() => handOff(row, 'recordwork')} aria-label="Record this lesson"><NotebookPen size={16} /></button>
                           <button onClick={() => openEdit(row)} aria-label="Edit"><Pencil size={16} /></button>
                           <button onClick={() => void remove(row)} aria-label="Delete"><Trash2 size={16} /></button>
                         </div>
-                      </div>
-                      {row.outcomes && <p className="scheme-outcomes">{row.outcomes.replace(/\n+/g, ' ').slice(0, 160)}</p>}
-                      <div className="scheme-tags">
-                        {row.lessonPlanId && <Badge tone="violet">Lesson planned</Badge>}
-                        {row.recordOfWorkId && <Badge tone="green">Taught</Badge>}
-                        {row.resources && <Badge tone="neutral">{row.resources.split(',').length} resources</Badge>}
                       </div>
                     </article>
                   ))}
