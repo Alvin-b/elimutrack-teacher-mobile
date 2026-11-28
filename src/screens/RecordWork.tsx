@@ -182,15 +182,13 @@ export default function RecordWorkScreen() {
                 <span>{new Date(`${row.day.slice(0, 10)}T00:00:00`).toLocaleDateString('en-GB', { month: 'short' })}</span>
               </div>
               <div className="record-main">
-                <div className="record-head">
-                  <strong>{row.topic}</strong>
-                  <span>{subjectName(row.subjectId)}</span>
-                </div>
+                <span className="record-subject">{subjectName(row.subjectId)}</span>
+                <strong className="record-title">{row.topic}</strong>
                 <p>{row.workCovered}</p>
                 <div className="record-meta">
                   <span>{row.stream}</span>
                   {row.strand && <span>{row.strand}</span>}
-                  {row.classSize > 0 && <span>{row.classSize} learners</span>}
+                  {row.classSize > 0 && <span>{row.classSize} {row.classSize === 1 ? 'learner' : 'learners'}</span>}
                   {row.absences && <span>{row.absences} absent</span>}
                 </div>
                 <div className="record-tags">

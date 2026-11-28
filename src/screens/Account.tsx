@@ -80,7 +80,7 @@ export default function AccountScreen() {
         </div>
         <div className="account-card">
           <span className="account-icon blue"><Users size={19} /></span>
-          <div><span>Classes assigned</span><strong>{ctx.streams.length}</strong></div>
+          <div><span>Classes</span><strong>{ctx.streams.length}</strong></div>
         </div>
         <div className="account-card">
           <span className="account-icon violet"><BookOpenCheck size={19} /></span>

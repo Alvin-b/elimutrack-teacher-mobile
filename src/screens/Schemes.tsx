@@ -55,6 +55,13 @@ const detailScore = (d: KicdDesign) =>
 
 const lessonCount = (d: KicdDesign) => Math.max(1, Math.min(20, Number(d.suggestedLessons) || 1));
 
+/** " · 4 resources", or nothing when the design lists none. */
+const resourceLabel = (value: string) => {
+  const count = value ? value.split(',').filter((item) => item.trim()).length : 0;
+  if (!count) return '';
+  return ` · ${count} ${count === 1 ? 'resource' : 'resources'}`;
+};
+
 const rowHasDetail = (row: SchemeRow) =>
   [row.outcomes, row.experiences, row.inquiry].some((value) => String(value || '').trim().length > 0);
 
@@ -625,7 +632,7 @@ export default function SchemesScreen() {
                         <span className="scheme-lsn">LSN {row.lesson || 1}</span>
                         <div>
                           <strong>{row.subStrand || 'Untitled sub-strand'}</strong>
-                          <small>{row.strand}</small>
+                          <small>{row.strand}{resourceLabel(row.resources)}</small>
                         </div>
                       </div>
                       {row.outcomes && <p className="scheme-outcomes">{row.outcomes.replace(/\n+/g, ' ').slice(0, 160)}</p>}
