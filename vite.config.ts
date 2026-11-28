@@ -7,7 +7,9 @@ import react from '@vitejs/plugin-react';
  * session cookie as first-party. For a separately hosted build, set
  * VITE_API_BASE to the Worker origin (see README).
  */
-const API_TARGET = 'https://site-4457d1964dd64e19ba7fec208a2066ee.freebuff.page';
+const API_TARGET =
+  process.env.VITE_API_PROXY ||
+  'https://site-4457d1964dd64e19ba7fec208a2066ee.freebuff.page';
 
 export default defineConfig(({ command }) => ({
   // Babel-powered Fast Refresh is only needed while serving. Production JSX is

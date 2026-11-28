@@ -114,6 +114,16 @@ export interface LessonPlan {
   updatedAt: string;
 }
 
+export interface LessonPlanTemplateSection {
+  key: string;
+  label: string;
+}
+
+export interface LessonPlanTemplate {
+  name: string;
+  sections: LessonPlanTemplateSection[];
+}
+
 export interface RecordOfWorkRow {
   id: string;
   staffId: string;

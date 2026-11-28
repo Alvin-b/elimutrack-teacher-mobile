@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { BookOpen, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
 import { api, friendlyError } from '../lib/api';
 import { useApp } from '../lib/context';
-import type { LessonPlan } from '../lib/types';
+import type {
+  LessonPlan, LessonPlanTemplateSection, SchemeRow,
+} from '../lib/types';
 import { defaultTerm, subjectsForStream, subjectName } from '../lib/curriculum';
 import { shortDate, todayISO } from '../lib/format';
 import {
@@ -10,47 +12,85 @@ import {
   Sheet, SkeletonList, Textarea,
 } from '../components/ui';
 
-const SECTIONS = [
-  { key: 'sec1', label: 'Specific learning outcomes', rows: 3 },
-  { key: 'sec2', label: 'Key inquiry question', rows: 2 },
-  { key: 'sec6', label: 'Learning resources', rows: 2 },
-  { key: 'sec7', label: 'Introduction', rows: 2 },
-  { key: 'sec8', label: 'Lesson development', rows: 4 },
-  { key: 'sec9', label: 'Conclusion', rows: 2 },
-  { key: 'sec10', label: 'Extended activity', rows: 2 },
-  { key: 'sec12', label: 'Reflection', rows: 2 },
+type TemplateSection = LessonPlanTemplateSection;
+
+/* Used only until the school's own template arrives from the Worker. */
+const FALLBACK_SECTIONS: TemplateSection[] = [
+  { key: 'sec1', label: 'Specific Learning Outcomes' },
+  { key: 'sec2', label: 'Key Inquiry Question' },
+  { key: 'sec3', label: 'Core Competencies' },
+  { key: 'sec6', label: 'Learning Resources' },
+  { key: 'sec7', label: 'Introduction' },
+  { key: 'sec8', label: 'Lesson Development' },
+  { key: 'sec9', label: 'Conclusion' },
+  { key: 'sec10', label: 'Extended Activity' },
+  { key: 'sec12', label: 'Reflection' },
 ];
+
+const rowsFor = (label: string) =>
+  /development|experience|activity|organization|introduction/i.test(label) ? 3 : 2;
+
+const blankContent = (sections: TemplateSection[]) =>
+  Object.fromEntries(sections.map((s) => [s.key, '']));
+
+/* The scheme row carries most of a lesson plan already. Fill whichever
+ * sections of the school's template map onto it, by heading. */
+const fromSchemeRow = (row: SchemeRow, sections: TemplateSection[]) => {
+  const content = blankContent(sections);
+  for (const section of sections) {
+    const label = section.label;
+    if (/outcome/i.test(label)) content[section.key] = row.outcomes || '';
+    else if (/inquiry/i.test(label)) content[section.key] = row.inquiry || '';
+    else if (/resource/i.test(label)) content[section.key] = row.resources || '';
+    else if (/development|experience/i.test(label)) content[section.key] = row.experiences || '';
+    else if (/assess/i.test(label)) content[section.key] = row.assessment || '';
+    else if (/reflect|remark/i.test(label)) content[section.key] = row.remarks || '';
+  }
+  return content;
+};
 
 type Draft = {
   id?: string; stream: string; subjectId: string; lessonDate: string;
-  topic: string; subStrand: string; term: string; week: number; lesson: number;
-  strand: string; content: Record<string, string>;
+  topic: string; subStrand: string; schemeId: string; term: string;
+  week: number; lesson: number; strand: string; content: Record<string, string>;
 };
 
-const blank = (stream: string, subjectId: string): Draft => ({
-  stream, subjectId, lessonDate: todayISO(), topic: '', subStrand: '',
+const blank = (
+  stream: string, subjectId: string, sections: TemplateSection[],
+): Draft => ({
+  stream, subjectId, lessonDate: todayISO(), topic: '', subStrand: '', schemeId: '',
   term: defaultTerm(), week: 1, lesson: 1, strand: '',
-  content: Object.fromEntries(SECTIONS.map((s) => [s.key, ''])),
+  content: blankContent(sections),
 });
 
 export default function LessonPlansScreen() {
   const ctx = useApp();
   const [plans, setPlans] = useState<LessonPlan[]>([]);
+  const [template, setTemplate] = useState<{ name: string; sections: TemplateSection[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [detail, setDetail] = useState<LessonPlan | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const schemeChecked = useRef(false);
 
   const stream = ctx.classFilter !== 'All Streams' ? ctx.classFilter : (ctx.streams[0] || '');
   const subjects = useMemo(() => subjectsForStream(stream), [stream]);
+  const sections = useMemo<TemplateSection[]>(
+    () => (template?.sections?.length ? template.sections : FALLBACK_SECTIONS),
+    [template],
+  );
+  const templateName = template?.name || 'Lesson plan';
 
   const load = async () => {
     setLoading(true);
     setError('');
     try {
-      const res = await api.get<{ plans: LessonPlan[] }>('/api/lesson-plans');
+      const res = await api.get<{ template: { name: string; sections: TemplateSection[] } | null; plans: LessonPlan[] }>(
+        '/api/lesson-plans',
+      );
+      setTemplate(res.template || null);
       setPlans(res.plans || []);
     } catch (err) {
       setError(friendlyError(err, 'Could not load lesson plans.'));
@@ -66,17 +106,53 @@ export default function LessonPlansScreen() {
     [plans, stream],
   );
 
+  const openFromScheme = (row: SchemeRow) => {
+    setDetail(null);
+    setDraft({
+      stream: row.stream,
+      subjectId: row.subjectId,
+      lessonDate: todayISO(),
+      topic: row.subStrand || row.strand || `Week ${row.week} lesson ${row.lesson}`,
+      subStrand: row.subStrand || '',
+      schemeId: row.id,
+      term: row.term || defaultTerm(),
+      week: row.week || 1,
+      lesson: row.lesson || 1,
+      strand: row.strand || '',
+      content: fromSchemeRow(row, sections),
+    });
+    setFormError('');
+  };
+
+  /* Coming from “Plan” on a scheme row opens that exact lesson. */
+  useEffect(() => {
+    if (loading || schemeChecked.current) return;
+    schemeChecked.current = true;
+    const wanted = window.localStorage.getItem('elimutrack:schemeId');
+    if (!wanted) return;
+    window.localStorage.removeItem('elimutrack:schemeId');
+    void (async () => {
+      try {
+        const res = await api.get<{ rows: SchemeRow[] }>('/api/schemes');
+        const row = (res.rows || []).find((r) => r.id === wanted);
+        if (row) openFromScheme(row);
+      } catch (err) {
+        setError(friendlyError(err, 'Could not open that scheme lesson.'));
+      }
+    })();
+  }, [loading]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const openNew = () => {
-    setDraft(blank(stream, subjects[0]?.id || ''));
+    setDraft(blank(stream, subjects[0]?.id || '', sections));
     setFormError('');
   };
 
   const openEdit = (plan: LessonPlan) => {
     setDraft({
       id: plan.id, stream: plan.stream, subjectId: plan.subjectId, lessonDate: plan.lessonDate,
-      topic: plan.topic, subStrand: plan.subStrand, term: plan.term, week: plan.week,
-      lesson: plan.lesson, strand: plan.strand,
-      content: { ...Object.fromEntries(SECTIONS.map((s) => [s.key, ''])), ...(plan.content || {}) },
+      topic: plan.topic, subStrand: plan.subStrand, schemeId: plan.schemeId || '',
+      term: plan.term, week: plan.week, lesson: plan.lesson, strand: plan.strand,
+      content: { ...blankContent(sections), ...(plan.content || {}) },
     });
     setDetail(null);
     setFormError('');
@@ -116,7 +192,7 @@ export default function LessonPlansScreen() {
   };
 
   const print = (plan: LessonPlan) => {
-    const rows = SECTIONS.map((s) => {
+    const rows = sections.map((s) => {
       const value = plan.content?.[s.key];
       if (!value) return '';
       return `<h3>${s.label}</h3><p>${String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`;
@@ -131,7 +207,7 @@ export default function LessonPlansScreen() {
       .meta{font-size:11px;border-bottom:1px solid #ccd5cf;padding-bottom:10px;margin-bottom:12px}
     </style></head><body>
       <h1>${plan.topic}</h1>
-      <h2>${subjectName(plan.subjectId)} · ${plan.stream} · ${plan.term || ''}</h2>
+      <h2>${templateName} · ${subjectName(plan.subjectId)} · ${plan.stream} · ${plan.term || ''}</h2>
       <div class="meta">Date: ${plan.lessonDate} · Week ${plan.week || '—'} · Lesson ${plan.lesson || '—'} · Strand: ${plan.strand || '—'}</div>
       ${rows}
     </body></html>`);
@@ -143,7 +219,7 @@ export default function LessonPlansScreen() {
   return (
     <Page
       title="Lesson plans"
-      subtitle={`${visible.length} plan${visible.length === 1 ? '' : 's'} in this view`}
+      subtitle={`${visible.length} plan${visible.length === 1 ? '' : 's'} · ${templateName}`}
       onBack={ctx.back}
       action={<button className="icon-btn filled" onClick={openNew} aria-label="New lesson plan"><Plus size={20} /></button>}
     >
@@ -161,7 +237,7 @@ export default function LessonPlansScreen() {
       ) : visible.length === 0 ? (
         <Empty
           title="No lesson plans yet"
-          hint="Prepare your first plan here. It stays in your school workspace and is ready to print."
+          hint={`Your school's ${templateName} template is ready — prepare a plan here and it is saved to your workspace.`}
           icon={<BookOpen size={26} />}
           action={<Button variant="soft" icon={<Plus size={16} />} onClick={openNew}>Create lesson plan</Button>}
         />
@@ -205,7 +281,7 @@ export default function LessonPlansScreen() {
               <div><span>Week / lesson</span><strong>{detail.week || '—'} / {detail.lesson || '—'}</strong></div>
               <div><span>Author</span><strong>{detail.author || 'Teacher'}</strong></div>
             </div>
-            {SECTIONS.map((s) => {
+            {sections.map((s) => {
               const value = detail.content?.[s.key];
               if (!value) return null;
               return (
@@ -222,7 +298,7 @@ export default function LessonPlansScreen() {
       <Sheet
         open={!!draft}
         title={draft?.id ? 'Edit lesson plan' : 'New lesson plan'}
-        subtitle="Keep it practical — you can edit later"
+        subtitle={templateName}
         onClose={() => setDraft(null)}
         footer={<Button type="submit" full loading={saving} onClick={() => {
           (document.getElementById('plan-form') as HTMLFormElement | null)?.requestSubmit();
@@ -254,10 +330,10 @@ export default function LessonPlansScreen() {
               <Field label="Week"><Input type="number" min={1} value={draft.week} onChange={(e) => setDraft({ ...draft, week: Number(e.target.value) })} /></Field>
               <Field label="Lesson"><Input type="number" min={1} value={draft.lesson} onChange={(e) => setDraft({ ...draft, lesson: Number(e.target.value) })} /></Field>
             </div>
-            {SECTIONS.map((section) => (
+            {sections.map((section) => (
               <Field key={section.key} label={section.label}>
                 <Textarea
-                  rows={section.rows}
+                  rows={rowsFor(section.label)}
                   value={draft.content[section.key] || ''}
                   onChange={(e) => setDraft({ ...draft, content: { ...draft.content, [section.key]: e.target.value } })}
                 />

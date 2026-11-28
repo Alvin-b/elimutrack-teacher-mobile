@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CalendarDays, NotebookPen, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api, friendlyError } from '../lib/api';
 import { useApp } from '../lib/context';
-import type { RecordOfWorkRow } from '../lib/types';
+import type { LessonPlan, RecordOfWorkRow, SchemeRow } from '../lib/types';
 import { defaultTerm, subjectsForStream, subjectName } from '../lib/curriculum';
 import { shortDate, todayISO } from '../lib/format';
 import {
@@ -31,6 +31,7 @@ export default function RecordWorkScreen() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const schemeChecked = useRef(false);
 
   const stream = ctx.classFilter !== 'All Streams' ? ctx.classFilter : (ctx.streams[0] || '');
   const subjects = useMemo(() => subjectsForStream(stream), [stream]);
@@ -59,6 +60,43 @@ export default function RecordWorkScreen() {
     setDraft({ ...blank(stream, subjects[0]?.id || ''), classSize: ctx.visibleLearners.length });
     setFormError('');
   };
+
+  /* Arriving from “Record” on a scheme row fills the lesson in from the plan. */
+  useEffect(() => {
+    if (loading || schemeChecked.current) return;
+    schemeChecked.current = true;
+    const wanted = window.localStorage.getItem('elimutrack:schemeId');
+    if (!wanted) return;
+    window.localStorage.removeItem('elimutrack:schemeId');
+    void (async () => {
+      try {
+        const [schemeRes, planRes] = await Promise.all([
+          api.get<{ rows: SchemeRow[] }>('/api/schemes'),
+          api.get<{ plans: LessonPlan[] }>('/api/lesson-plans').catch(() => ({ plans: [] as LessonPlan[] })),
+        ]);
+        const row = (schemeRes.rows || []).find((r) => r.id === wanted);
+        if (!row) return;
+        const plan = (planRes.plans || []).find((p) => p.schemeId === row.id);
+        setDraft({
+          ...blank(row.stream, row.subjectId),
+          day: todayISO(),
+          topic: row.subStrand || row.strand || plan?.topic || `Week ${row.week} lesson ${row.lesson}`,
+          strand: row.strand || '',
+          subStrand: row.subStrand || '',
+          schemeId: row.id,
+          lessonPlanId: plan?.id || '',
+          week: row.week || 0,
+          lesson: row.lesson || 0,
+          term: row.term || defaultTerm(),
+          classSize: ctx.visibleLearners.length,
+          workCovered: plan?.content?.sec8 || row.experiences || '',
+        });
+        setFormError('');
+      } catch (err) {
+        setError(friendlyError(err, 'Could not open that scheme lesson.'));
+      }
+    })();
+  }, [loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openEdit = (row: RecordOfWorkRow) => {
     setDraft({

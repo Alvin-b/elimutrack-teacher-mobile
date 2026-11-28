@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
-  CalendarRange, FileText, Pencil, Plus, Sparkles, Trash2,
+  BookOpen, CalendarRange, FileText, NotebookPen, Pencil, Plus, Printer, Sparkles, Trash2,
 } from 'lucide-react';
 import { api, friendlyError } from '../lib/api';
 import { useApp } from '../lib/context';
@@ -339,6 +339,50 @@ export default function SchemesScreen() {
     }
   };
 
+  /* The term scheme as a printable document, the same table the main site
+   * downloads, so a teacher can file it or hand it in. */
+  const printScheme = () => {
+    if (!visible.length) {
+      ctx.toast('Nothing in this scheme to print yet', 'err');
+      return;
+    }
+    const esc = (value: unknown) => String(value ?? '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+    const head = [
+      'WK', 'LSN', 'STRAND', 'SUB-STRAND', 'SPECIFIC LEARNING OUTCOME',
+      'LEARNING EXPERIENCES', 'KEY INQUIRY QUESTION', 'LEARNING RESOURCES',
+      'ASSESSMENT', 'REFL.',
+    ];
+    const rows = visible.map((r) => `<tr>${[
+      r.week, r.lesson || 1, r.strand, r.subStrand, r.outcomes,
+      r.experiences, r.inquiry, r.resources, r.assessment, r.remarks,
+    ].map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('');
+    const win = window.open('', '_blank');
+    if (!win) return;
+    win.document.write(`<!doctype html><html><head><title>${esc(schemeTitle)}</title><style>
+      @page{size:A4 landscape;margin:10mm}
+      body{font-family:Arial,sans-serif;color:#17211b;font-size:9px}
+      h1{font-size:14px;margin:0 0 2px}h2{font-size:10px;color:#5d6b63;margin:0 0 10px}
+      table{width:100%;border-collapse:collapse}
+      th,td{border:1px solid #8a978f;padding:3px 4px;vertical-align:top;text-align:left}
+      th{background:#e8efe9;font-size:8px;text-transform:uppercase;letter-spacing:.04em}
+    </style></head><body>
+      <h1>${esc(schemeTitle)}</h1>
+      <h2>${esc(ctx.session.tenant?.name || '')} · ${esc(ctx.session.staff?.name || '')} · ${esc(term)}</h2>
+      <table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
+    </body></html>`);
+    win.document.close();
+    win.focus();
+    win.print();
+  };
+
+  /* Same handshake the web app uses: the target screen picks the lesson up
+   * by id and opens it filled in. */
+  const handOff = (row: SchemeRow, screen: string) => {
+    try { window.localStorage.setItem('elimutrack:schemeId', row.id); } catch { /* private mode */ }
+    ctx.navigate(screen);
+  };
+
   const grouped = useMemo(() => {
     const map = new Map<number, SchemeRow[]>();
     for (const row of visible) {
@@ -525,6 +569,9 @@ export default function SchemesScreen() {
         <div className="builder-step-head">
           <span className="builder-step-num">3</span>
           <h2>{schemeTitle}</h2>
+          <button className="builder-add" onClick={printScheme} aria-label="Print scheme">
+            <Printer size={16} />
+          </button>
           <button className="builder-add" onClick={openNew} aria-label="Add scheme row">
             <Plus size={16} />
           </button>
@@ -556,6 +603,8 @@ export default function SchemesScreen() {
                           <small>{row.strand}</small>
                         </div>
                         <div className="scheme-card-actions">
+                          <button onClick={() => handOff(row, 'lessonplans')} aria-label="Prepare lesson plan"><BookOpen size={16} /></button>
+                          <button onClick={() => handOff(row, 'recordwork')} aria-label="Record this lesson"><NotebookPen size={16} /></button>
                           <button onClick={() => openEdit(row)} aria-label="Edit"><Pencil size={16} /></button>
                           <button onClick={() => void remove(row)} aria-label="Delete"><Trash2 size={16} /></button>
                         </div>
@@ -571,6 +620,9 @@ export default function SchemesScreen() {
                 </section>
               ))}
             </div>
+            <p className="builder-hint">
+              Tap <BookOpen size={12} /> on a lesson to prepare its plan, or <NotebookPen size={12} /> to record it.
+            </p>
             <p className="builder-foot">
               {visible.length} row{visible.length === 1 ? '' : 's'}
               {' · '}{visible.filter((r) => r.lessonPlanId).length} with lesson plans

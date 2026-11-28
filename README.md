@@ -9,8 +9,8 @@ A mobile-first teacher portal for ElimuTrack. Teachers sign in with the account 
 - **See only their classes and tasks** — navigation and every service screen are gated by the admin's grants.
 - **Attendance** — mark present/absent, mark the whole class present, choose the register day.
 - **Marksbook** — switch learning area, enter scores 0–100, see EE/ME/AE/BE rubrics, save in one action.
-- **Schemes of work** — filter by class, learning area and term; edit rows; generate a term scheme from KICD designs.
-- **Lesson plans** — create, edit, view and print plans.
+- **Schemes of work** — choose class, learning area and term, tick the KICD strands, and build the term scheme; edit rows, print the whole scheme, or jump from a lesson to its plan and record.
+- **Lesson plans** — create, edit, view and print plans in the school's own template (fetched from the Worker), with the lesson's scheme content filled in.
 - **Record of work** — log what was actually taught, with class size, absences and homework.
 - **Learner progress** — stage-based progress notes with history.
 - **Timetable** — the teacher's own weekly lessons and rooms.
@@ -25,11 +25,14 @@ A mobile-first teacher portal for ElimuTrack. Teachers sign in with the account 
 
 ## Run locally
 
-The app talks to the existing school Worker. During development Vite proxies `/api` to the live site so the login cookie is first-party.
+The app talks to the existing school Worker. During development Vite proxies `/api` to the live site so the login cookie is first-party. Point it at a local Worker instead (for example `npm run serve` in the repository root, which listens on port 8787) with `VITE_API_PROXY`:
 
 ```bash
 npm install
 npm run dev
+
+# against a local Worker on http://localhost:8787
+VITE_API_PROXY=http://localhost:8787 npm run dev
 ```
 
 Open `http://localhost:5174` on the computer, or use the QR/network URL on a phone on the same Wi-Fi.
