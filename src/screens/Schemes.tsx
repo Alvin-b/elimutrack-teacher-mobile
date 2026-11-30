@@ -191,6 +191,11 @@ export default function SchemesScreen() {
     [selectedDesigns],
   );
 
+  const selectedStrands = useMemo(
+    () => strandGroups.filter((g) => g.items.every((d) => selectedKeys.has(designKey(d)))).length,
+    [strandGroups, selectedKeys],
+  );
+
   const visible = useMemo(
     () => rows
       .filter((r) => r.stream === stream && r.subjectId === subjectId && r.term === term)
@@ -223,16 +228,6 @@ export default function SchemesScreen() {
       const next = new Set(prev);
       if (next.has(strand)) next.delete(strand);
       else next.add(strand);
-      return next;
-    });
-  };
-
-  const toggleDesign = (d: KicdDesign) => {
-    const key = designKey(d);
-    setSelectedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
       return next;
     });
   };
@@ -499,20 +494,23 @@ export default function SchemesScreen() {
               </p>
             )}
 
+            <p className="strand-hint">
+              Tick the strands you will teach — all of a strand's sub-strands come with it. Tap the arrow to
+              read what a strand contains.
+            </p>
+
             <div className="strand-groups">
               {strandGroups.map((group) => {
                 const keys = group.items.map(designKey);
-                const chosen = keys.filter((k) => selectedKeys.has(k)).length;
-                const every = chosen === keys.length;
+                const every = keys.every((k) => selectedKeys.has(k));
                 return (
                   <div key={group.strand} className={`strand-group ${expanded.has(group.strand) ? 'open' : ''}`}>
                     <div className="strand-group-head">
                       <input
                         type="checkbox"
                         checked={every}
-                        ref={(el) => { if (el) el.indeterminate = chosen > 0 && !every; }}
                         onChange={() => toggleKeys(keys, !every)}
-                        aria-label={`Select all of ${group.strand}`}
+                        aria-label={`Select ${group.strand}`}
                       />
                       <button
                         type="button"
@@ -523,9 +521,10 @@ export default function SchemesScreen() {
                         <span className="strand-text">
                           <span className="name">{group.strand}</span>
                           <span className="strand-meta">
-                            {chosen
-                              ? `${chosen} of ${keys.length} chosen`
-                              : `${keys.length} sub-strand${keys.length === 1 ? '' : 's'}`}
+                            {keys.length} sub-strand{keys.length === 1 ? '' : 's'}
+                            {' · '}
+                            {group.items.reduce((n, d) => n + lessonCount(d), 0)} lessons
+                            {every ? ' · selected' : ''}
                           </span>
                         </span>
                         <ChevronDown size={16} className="strand-chevron" />
@@ -535,19 +534,13 @@ export default function SchemesScreen() {
                     <div className="strand-items">
                       {group.items.map((d) => {
                         const key = designKey(d);
-                        const checked = selectedKeys.has(key);
                         const state = existingFilledKeys.has(key)
                           ? 'already in this scheme'
                           : existingBlankKeys.has(key)
                             ? 'will fill an existing blank row'
                             : '';
                         return (
-                          <label key={key} className={`sub-strand ${checked ? 'checked' : ''}`}>
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleDesign(d)}
-                            />
+                          <div key={key} className="sub-strand">
                             <span className="text">
                               <strong>{d.subStrand}</strong>
                               <small>
@@ -556,7 +549,7 @@ export default function SchemesScreen() {
                               </small>
                               {d.outcomes?.length > 0 && <em>{d.outcomes.slice(0, 2).join('; ')}</em>}
                             </span>
-                          </label>
+                          </div>
                         );
                       })}
                     </div>
@@ -568,6 +561,8 @@ export default function SchemesScreen() {
 
             <div className="builder-summary builder-sticky">
               <p>
+                <strong>{selectedStrands}</strong> strand{selectedStrands === 1 ? '' : 's'}
+                {' · '}
                 <strong>{selectedDesigns.length}</strong> sub-strand{selectedDesigns.length === 1 ? '' : 's'} selected
                 {' · '}
                 <strong>{totalLessons}</strong> lesson{totalLessons === 1 ? '' : 's'}
