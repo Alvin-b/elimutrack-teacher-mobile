@@ -5,8 +5,9 @@ import { useApp } from '../lib/context';
 import type {
   LessonPlan, LessonPlanTemplateSection, SchemeRow,
 } from '../lib/types';
-import { defaultTerm, subjectsForStream, subjectName } from '../lib/curriculum';
+import { defaultTerm, gradeLevelForStream, subjectsForStream, subjectName } from '../lib/curriculum';
 import { shortDate, todayISO } from '../lib/format';
+import { escapeHtml, printDocument, textHtml } from '../lib/print';
 import {
   Badge, Button, Chips, Empty, ErrorNote, Field, Input, Page, Select,
   Sheet, SkeletonList, Textarea,
@@ -14,12 +15,14 @@ import {
 
 type TemplateSection = LessonPlanTemplateSection;
 
-/* Used only until the school's own template arrives from the Worker. */
+/* The KICD lesson-plan sample in the order the main site uses, including
+ * Organization of Learning. Used until the school's own template arrives. */
 const FALLBACK_SECTIONS: TemplateSection[] = [
   { key: 'sec1', label: 'Specific Learning Outcomes' },
-  { key: 'sec2', label: 'Key Inquiry Question' },
   { key: 'sec3', label: 'Core Competencies' },
+  { key: 'sec2', label: 'Key Inquiry Question' },
   { key: 'sec6', label: 'Learning Resources' },
+  { key: 'sec13', label: 'Organization of Learning' },
   { key: 'sec7', label: 'Introduction' },
   { key: 'sec8', label: 'Lesson Development' },
   { key: 'sec9', label: 'Conclusion' },
@@ -30,8 +33,11 @@ const FALLBACK_SECTIONS: TemplateSection[] = [
 const rowsFor = (label: string) =>
   /development|experience|activity|organization|introduction/i.test(label) ? 3 : 2;
 
-const blankContent = (sections: TemplateSection[]) =>
-  Object.fromEntries(sections.map((s) => [s.key, '']));
+const blankContent = (sections: TemplateSection[]) => ({
+  ...Object.fromEntries(sections.map((s) => [s.key, ''])),
+  metaTime: '',
+  metaRoll: '',
+});
 
 /* The scheme row carries most of a lesson plan already. Fill whichever
  * sections of the school's template map onto it, by heading. */
@@ -191,29 +197,41 @@ export default function LessonPlansScreen() {
     }
   };
 
+  /* The KICD lesson plan the main site prints: same SCHOOL / LEARNING AREA /
+   * GRADE / DATE / TIME / ROLL block, same STRAND and SUB-STRAND lines, same
+   * sections in the school template's order. */
   const print = (plan: LessonPlan) => {
-    const rows = sections.map((s) => {
-      const value = plan.content?.[s.key];
-      if (!value) return '';
-      return `<h3>${s.label}</h3><p>${String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`;
-    }).join('');
-    const win = window.open('', '_blank');
-    if (!win) return;
-    win.document.write(`<!doctype html><html><head><title>${plan.topic}</title><style>
-      body{font-family:Arial,sans-serif;color:#17211b;padding:28px;line-height:1.5}
-      h1{font-size:20px;margin:0 0 4px}h2{font-size:13px;color:#5d6b63;margin:0 0 18px}
-      h3{font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin:16px 0 4px;color:#0d5c45}
-      p{font-size:12px;margin:0 0 8px;white-space:normal}
-      .meta{font-size:11px;border-bottom:1px solid #ccd5cf;padding-bottom:10px;margin-bottom:12px}
-    </style></head><body>
-      <h1>${plan.topic}</h1>
-      <h2>${templateName} · ${subjectName(plan.subjectId)} · ${plan.stream} · ${plan.term || ''}</h2>
-      <div class="meta">Date: ${plan.lessonDate} · Week ${plan.week || '—'} · Lesson ${plan.lesson || '—'} · Strand: ${plan.strand || '—'}</div>
-      ${rows}
-    </body></html>`);
-    win.document.close();
-    win.focus();
-    win.print();
+    const content = plan.content || {};
+    const school = ctx.session.tenant?.name || '';
+    const learningArea = subjectName(plan.subjectId);
+    const body = `
+      <h1>Lesson Plan</h1>
+      <table class="meta">
+        <tr>
+          <td><span class="label">SCHOOL:</span> ${textHtml(school) || '&nbsp;'}</td>
+          <td><span class="label">LEARNING AREA:</span> ${textHtml(learningArea) || '&nbsp;'}</td>
+        </tr>
+        <tr>
+          <td><span class="label">GRADE:</span> ${textHtml(gradeLevelForStream(plan.stream)) || '&nbsp;'}</td>
+          <td><span class="label">DATE:</span> ${textHtml(plan.lessonDate) || '&nbsp;'}</td>
+        </tr>
+        <tr>
+          <td><span class="label">TIME:</span> ${textHtml(content.metaTime) || '&nbsp;'}</td>
+          <td><span class="label">ROLL:</span> ${textHtml(content.metaRoll) || '&nbsp;'}</td>
+        </tr>
+      </table>
+      <div class="line"><span class="label">STRAND:</span> ${textHtml(plan.strand) || '&nbsp;'}</div>
+      <div class="line"><span class="label">SUB-STRAND:</span> ${textHtml(plan.subStrand || plan.topic) || '&nbsp;'}</div>
+      ${sections.map((section) => `
+        <div class="section">
+          <div class="heading">${escapeHtml(section.label)}</div>
+          <div class="body">${textHtml(content[section.key]) || '&nbsp;'}</div>
+        </div>
+      `).join('')}
+    `;
+    if (!printDocument(`Lesson Plan - ${plan.subStrand || plan.topic}`, body)) {
+      ctx.toast('Allow pop-ups to print or save this lesson plan', 'err');
+    }
   };
 
   return (
@@ -329,6 +347,23 @@ export default function LessonPlansScreen() {
               <Field label="Strand"><Input value={draft.strand} onChange={(e) => setDraft({ ...draft, strand: e.target.value })} /></Field>
               <Field label="Week"><Input type="number" min={1} value={draft.week} onChange={(e) => setDraft({ ...draft, week: Number(e.target.value) })} /></Field>
               <Field label="Lesson"><Input type="number" min={1} value={draft.lesson} onChange={(e) => setDraft({ ...draft, lesson: Number(e.target.value) })} /></Field>
+            </div>
+            {/* The printed form's TIME and ROLL line, same as the web app. */}
+            <div className="field-row">
+              <Field label="Time">
+                <Input
+                  value={draft.content.metaTime || ''}
+                  placeholder="e.g. 8:00 - 8:40"
+                  onChange={(e) => setDraft({ ...draft, content: { ...draft.content, metaTime: e.target.value } })}
+                />
+              </Field>
+              <Field label="Roll">
+                <Input
+                  value={draft.content.metaRoll || ''}
+                  placeholder="e.g. 38"
+                  onChange={(e) => setDraft({ ...draft, content: { ...draft.content, metaRoll: e.target.value } })}
+                />
+              </Field>
             </div>
             {sections.map((section) => (
               <Field key={section.key} label={section.label}>

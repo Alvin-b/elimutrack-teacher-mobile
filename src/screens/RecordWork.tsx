@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { CalendarDays, NotebookPen, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CalendarDays, NotebookPen, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
 import { api, friendlyError } from '../lib/api';
 import { useApp } from '../lib/context';
 import type { LessonPlan, RecordOfWorkRow, SchemeRow } from '../lib/types';
-import { defaultTerm, subjectsForStream, subjectName } from '../lib/curriculum';
+import {
+  defaultTerm, gradeLevelForStream, subjectsForStream, subjectName,
+} from '../lib/curriculum';
 import { shortDate, todayISO } from '../lib/format';
+import { displayDate, escapeHtml, printDocument, textHtml } from '../lib/print';
 import {
   Badge, Button, Chips, Empty, ErrorNote, Field, Input, Page, Select,
   Sheet, SkeletonList, Textarea,
@@ -35,6 +38,8 @@ export default function RecordWorkScreen() {
 
   const stream = ctx.classFilter !== 'All Streams' ? ctx.classFilter : (ctx.streams[0] || '');
   const subjects = useMemo(() => subjectsForStream(stream), [stream]);
+  /* The record book is printed one learning area at a time, like the web app. */
+  const [filterSubject, setFilterSubject] = useState('');
 
   const load = async () => {
     setLoading(true);
@@ -52,8 +57,11 @@ export default function RecordWorkScreen() {
   useEffect(() => { void load(); }, []);
 
   const visible = useMemo(
-    () => rows.filter((r) => (!stream || r.stream === stream)),
-    [rows, stream],
+    () => rows
+      .filter((r) => (!stream || r.stream === stream))
+      .filter((r) => (!filterSubject || r.subjectId === filterSubject))
+      .sort((a, b) => String(b.day).localeCompare(String(a.day))),
+    [rows, stream, filterSubject],
   );
 
   const openNew = () => {
@@ -148,12 +156,76 @@ export default function RecordWorkScreen() {
     }
   };
 
+  /* The record book the main site prints: the same seven columns (DATE,
+   * LESSON, STRAND, SUB-STRAND, WORK COVERED, REFLECTION, SIGN) and the same
+   * SCHOOL / TEACHER / GRADE header block, in landscape. */
+  const printRecordBook = () => {
+    if (!visible.length) {
+      ctx.toast('Nothing to print for this class yet', 'err');
+      return;
+    }
+    const grade = gradeLevelForStream(stream);
+    const learningArea = filterSubject ? subjectName(filterSubject) : 'All learning areas';
+    const teacherName = ctx.session.staff?.name || ctx.session.user?.name || '';
+    const body = `
+      <h1>${escapeHtml(`${learningArea} ${grade} Records of Work`)}</h1>
+      <table class="meta">
+        <tr>
+          <td><span class="label">SCHOOL:</span> ${textHtml(ctx.session.tenant?.name || '')}</td>
+          <td><span class="label">LEARNING AREA:</span> ${textHtml(learningArea)}</td>
+        </tr>
+        <tr>
+          <td><span class="label">NAME OF TEACHER:</span> ${textHtml(teacherName)}</td>
+          <td><span class="label">GRADE:</span> ${textHtml(grade)}</td>
+        </tr>
+        <tr>
+          <td><span class="label">TERM:</span> ALL TERMS</td>
+          <td></td>
+        </tr>
+      </table>
+      <table class="record-table">
+        <colgroup>
+          <col style="width:9%"><col style="width:7%"><col style="width:14%">
+          <col style="width:16%"><col style="width:24%"><col style="width:20%"><col style="width:10%">
+        </colgroup>
+        <thead>
+          <tr>
+            <th>DATE</th><th>LESSON</th><th>STRAND</th><th>SUB-STRAND</th>
+            <th>WORK COVERED</th><th>REFLECTION</th><th>SIGN</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${visible.map((row) => `
+            <tr>
+              <td>${textHtml(displayDate(row.day)) || '&nbsp;'}</td>
+              <td>${row.lesson ? `L${row.lesson}` : ''}${row.week ? `<br><span class="empty">Wk ${row.week}</span>` : ''}</td>
+              <td>${textHtml(row.strand) || '&nbsp;'}</td>
+              <td>${textHtml(row.subStrand) || '&nbsp;'}</td>
+              <td>${textHtml(row.workCovered) || '&nbsp;'}</td>
+              <td>${textHtml(row.remarks) || '&nbsp;'}</td>
+              <td>${textHtml(row.author || teacherName) || '&nbsp;'}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+    if (!printDocument(`Records of Work - ${learningArea} ${grade}`, body,
+      '@page { size: A4 landscape; margin: 10mm; } body { font-size: 10pt; }')) {
+      ctx.toast('Allow pop-ups to print or save this record book', 'err');
+    }
+  };
+
   return (
     <Page
       title="Record of work"
       subtitle="What you actually taught, while it is fresh"
       onBack={ctx.back}
-      action={<button className="icon-btn filled" onClick={openNew} aria-label="Record a lesson"><Plus size={20} /></button>}
+      action={(
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <button className="icon-btn" onClick={printRecordBook} aria-label="Print record book"><Printer size={19} /></button>
+          <button className="icon-btn filled" onClick={openNew} aria-label="Record a lesson"><Plus size={20} /></button>
+        </div>
+      )}
     >
       <Chips
         options={ctx.streams}
@@ -161,6 +233,15 @@ export default function RecordWorkScreen() {
         onChange={(v) => ctx.setClassFilter(v || 'All Streams')}
         allLabel="All classes"
       />
+
+      <div className="filter-panel">
+        <Field label="Learning area">
+          <Select value={filterSubject} onChange={(e) => setFilterSubject(e.target.value)}>
+            <option value="">All learning areas</option>
+            {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </Select>
+        </Field>
+      </div>
 
       {error && <ErrorNote message={error} onRetry={() => void load()} />}
 

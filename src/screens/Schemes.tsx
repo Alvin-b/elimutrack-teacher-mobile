@@ -9,6 +9,7 @@ import type { KicdDesign, SchemeRow } from '../lib/types';
 import {
   defaultTerm, gradeLevelForStream, subjectsForStream, subjectName,
 } from '../lib/curriculum';
+import { escapeHtml, printDocument, SCHEME_PRINT_CSS, termLabel, textHtml } from '../lib/print';
 import {
   Badge, Button, Chips, Empty, ErrorNote, Field, Input, Page, Select,
   Sheet, SkeletonList, Textarea,
@@ -357,41 +358,36 @@ export default function SchemesScreen() {
     }
   };
 
-  /* The term scheme as a printable document, the same table the main site
-   * downloads, so a teacher can file it or hand it in. */
+  /* The term scheme as the same document the main site downloads: identical
+   * columns, heading and SCHOOL NAME / TEACHER'S NAME block, so a scheme
+   * built here prints exactly like one built on the web app. */
   const printScheme = () => {
     if (!visible.length) {
       ctx.toast('Nothing in this scheme to print yet', 'err');
       return;
     }
-    const esc = (value: unknown) => String(value ?? '')
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
     const head = [
       'WK', 'LSN', 'STRAND', 'SUB-STRAND', 'SPECIFIC LEARNING OUTCOME',
       'LEARNING EXPERIENCES', 'KEY INQUIRY QUESTION', 'LEARNING RESOURCES',
-      'ASSESSMENT', 'REFL.',
+      'ASSESSMENT METHODS', 'REFL.',
     ];
     const rows = visible.map((r) => `<tr>${[
       r.week, r.lesson || 1, r.strand, r.subStrand, r.outcomes,
       r.experiences, r.inquiry, r.resources, r.assessment, r.remarks,
-    ].map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('');
-    const win = window.open('', '_blank');
-    if (!win) return;
-    win.document.write(`<!doctype html><html><head><title>${esc(schemeTitle)}</title><style>
-      @page{size:A4 landscape;margin:10mm}
-      body{font-family:Arial,sans-serif;color:#17211b;font-size:9px}
-      h1{font-size:14px;margin:0 0 2px}h2{font-size:10px;color:#5d6b63;margin:0 0 10px}
-      table{width:100%;border-collapse:collapse}
-      th,td{border:1px solid #8a978f;padding:3px 4px;vertical-align:top;text-align:left}
-      th{background:#e8efe9;font-size:8px;text-transform:uppercase;letter-spacing:.04em}
-    </style></head><body>
-      <h1>${esc(schemeTitle)}</h1>
-      <h2>${esc(ctx.session.tenant?.name || '')} · ${esc(ctx.session.staff?.name || '')} · ${esc(term)}</h2>
-      <table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
-    </body></html>`);
-    win.document.close();
-    win.focus();
-    win.print();
+    ].map((v) => `<td>${textHtml(v)}</td>`).join('')}</tr>`).join('');
+    const schoolName = ctx.session.tenant?.name || 'SCHOOL NAME';
+    const teacherName = ctx.session.staff?.name || ctx.session.user?.name || "TEACHER'S NAME";
+    const docTitle = `${grade} ${subjectName(subjectId)} schemes of work ${termLabel(term)}`;
+    const body = `
+      <h2>${escapeHtml(docTitle)}</h2>
+      <div class="meta">
+        <span><strong>SCHOOL NAME:</strong> ${escapeHtml(schoolName)}</span>
+        <span><strong>TEACHER'S NAME:</strong> ${escapeHtml(teacherName)}</span>
+      </div>
+      <table><thead><tr>${head.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
+    if (!printDocument(docTitle, body, SCHEME_PRINT_CSS)) {
+      ctx.toast('Allow pop-ups to print or save this scheme', 'err');
+    }
   };
 
   /* Same handshake the web app uses: the target screen picks the lesson up
