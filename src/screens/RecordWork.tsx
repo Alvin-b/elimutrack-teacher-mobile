@@ -7,7 +7,7 @@ import {
   defaultTerm, gradeLevelForStream, subjectsForStream, subjectName,
 } from '../lib/curriculum';
 import { shortDate, todayISO } from '../lib/format';
-import { displayDate, escapeHtml, printDocument, textHtml } from '../lib/print';
+import { displayDate, escapeHtml, printDocument, termLabel, textHtml } from '../lib/print';
 import {
   Badge, Button, Chips, Empty, ErrorNote, Field, Input, Page, Select,
   Sheet, SkeletonList, Textarea,
@@ -29,6 +29,7 @@ const blank = (stream: string, subjectId: string): Draft => ({
 export default function RecordWorkScreen() {
   const ctx = useApp();
   const [rows, setRows] = useState<RecordOfWorkRow[]>([]);
+  const [schemes, setSchemes] = useState<SchemeRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -45,8 +46,12 @@ export default function RecordWorkScreen() {
     setLoading(true);
     setError('');
     try {
-      const res = await api.get<{ rows: RecordOfWorkRow[] }>('/api/recordwork');
+      const [res, schemeRes] = await Promise.all([
+        api.get<{ rows: RecordOfWorkRow[] }>('/api/recordwork'),
+        api.get<{ rows: SchemeRow[] }>('/api/schemes').catch(() => ({ rows: [] as SchemeRow[] })),
+      ]);
       setRows(res.rows || []);
+      setSchemes(schemeRes.rows || []);
     } catch (err) {
       setError(friendlyError(err, 'Could not load your record of work.'));
     } finally {
@@ -63,6 +68,55 @@ export default function RecordWorkScreen() {
       .sort((a, b) => String(b.day).localeCompare(String(a.day))),
     [rows, stream, filterSubject],
   );
+
+  /* The printed book is the term's scheme lessons in week/lesson order, with
+   * the teacher's date, work covered, reflection and signature filled in where
+   * the lesson has been recorded. Same rows and order as the web app. */
+  const bookRows = useMemo(() => {
+    const mine = rows.filter((r) => (!stream || r.stream === stream)
+      && (!filterSubject || r.subjectId === filterSubject));
+    const used = new Set<string>();
+    const result = schemes
+      .filter((s) => (!stream || s.stream === stream)
+        && (!filterSubject || s.subjectId === filterSubject))
+      .sort((a, b) => a.week - b.week || (a.lesson || 1) - (b.lesson || 1))
+      .map((scheme) => {
+        const record = mine.find((r) => r.schemeId === scheme.id)
+          || mine.find((r) => !used.has(r.id)
+            && r.week === scheme.week
+            && r.lesson === scheme.lesson
+            && (!r.strand || r.strand === scheme.strand));
+        if (record) used.add(record.id);
+        return {
+          key: record ? `rec:${record.id}` : `scheme:${scheme.id}`,
+          term: scheme.term,
+          day: record?.day || '',
+          week: scheme.week,
+          lesson: scheme.lesson || 1,
+          strand: record?.strand || scheme.strand,
+          subStrand: record?.subStrand || scheme.subStrand,
+          workCovered: record?.workCovered || scheme.outcomes,
+          remarks: record?.remarks || '',
+          author: record?.author || '',
+        };
+      });
+    for (const record of mine) {
+      if (used.has(record.id)) continue;
+      result.push({
+        key: `rec:${record.id}`,
+        term: '',
+        day: record.day,
+        week: record.week,
+        lesson: record.lesson,
+        strand: record.strand,
+        subStrand: record.subStrand || '',
+        workCovered: record.workCovered,
+        remarks: record.remarks,
+        author: record.author || '',
+      });
+    }
+    return result;
+  }, [rows, schemes, stream, filterSubject]);
 
   const openNew = () => {
     setDraft({ ...blank(stream, subjects[0]?.id || ''), classSize: ctx.visibleLearners.length });
@@ -160,15 +214,16 @@ export default function RecordWorkScreen() {
    * LESSON, STRAND, SUB-STRAND, WORK COVERED, REFLECTION, SIGN) and the same
    * SCHOOL / TEACHER / GRADE header block, in landscape. */
   const printRecordBook = () => {
-    if (!visible.length) {
+    if (!bookRows.length) {
       ctx.toast('Nothing to print for this class yet', 'err');
       return;
     }
     const grade = gradeLevelForStream(stream);
     const learningArea = filterSubject ? subjectName(filterSubject) : 'All learning areas';
     const teacherName = ctx.session.staff?.name || ctx.session.user?.name || '';
+    const bookTerm = bookRows[0]?.term || '';
     const body = `
-      <h1>${escapeHtml(`${learningArea} ${grade} Records of Work`)}</h1>
+      <h1>${escapeHtml(`${learningArea} ${grade} Records of Work${bookTerm ? ` - ${termLabel(bookTerm)}` : ''}`)}</h1>
       <table class="meta">
         <tr>
           <td><span class="label">SCHOOL:</span> ${textHtml(ctx.session.tenant?.name || '')}</td>
@@ -179,7 +234,7 @@ export default function RecordWorkScreen() {
           <td><span class="label">GRADE:</span> ${textHtml(grade)}</td>
         </tr>
         <tr>
-          <td><span class="label">TERM:</span> ALL TERMS</td>
+          <td><span class="label">TERM:</span> ${textHtml(bookTerm ? termLabel(bookTerm) : 'ALL TERMS')}</td>
           <td></td>
         </tr>
       </table>
@@ -195,7 +250,7 @@ export default function RecordWorkScreen() {
           </tr>
         </thead>
         <tbody>
-          ${visible.map((row) => `
+          ${bookRows.map((row) => `
             <tr>
               <td>${textHtml(displayDate(row.day)) || '&nbsp;'}</td>
               <td>${row.lesson ? `L${row.lesson}` : ''}${row.week ? `<br><span class="empty">Wk ${row.week}</span>` : ''}</td>
@@ -203,7 +258,7 @@ export default function RecordWorkScreen() {
               <td>${textHtml(row.subStrand) || '&nbsp;'}</td>
               <td>${textHtml(row.workCovered) || '&nbsp;'}</td>
               <td>${textHtml(row.remarks) || '&nbsp;'}</td>
-              <td>${textHtml(row.author || teacherName) || '&nbsp;'}</td>
+              <td>${textHtml(row.author || (row.day ? teacherName : '')) || '&nbsp;'}</td>
             </tr>
           `).join('')}
         </tbody>

@@ -75,10 +75,10 @@ export function printDocument(title: string, body: string, extraCss = '') {
 
 /** The scheme table styling, matching the document the web app downloads. */
 export const SCHEME_PRINT_CSS = `
-  @page { size: A4 landscape; margin: 10mm; }
-  body { font-family: Arial, sans-serif; font-size: 8pt; }
-  h2 { text-align: center; font-size: 12pt; text-transform: uppercase; margin: 0 0 8px; }
-  .meta { display: flex; justify-content: space-between; font-size: 9px; margin-bottom: 8px; }
+  @page { size: landscape; margin: 10mm; }
+  body { font-family: Arial, sans-serif; color: #000; }
+  h2 { text-align: center; font-size: 14px; text-transform: uppercase; margin: 0 0 8px; }
+  .meta { display: flex; justify-content: space-between; font-size: 10px; margin-bottom: 8px; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   th, td { border: 1px solid #000; padding: 3px; font-size: 8px; vertical-align: top; }
   th { background: #eee; font-weight: bold; text-align: left; }
